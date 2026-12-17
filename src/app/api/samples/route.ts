@@ -22,6 +22,17 @@ const CATEGORY_SEARCH_QUERY: Record<SampleCategory, string> = {
   ambient: 'ambient soundscape atmosphere space',
 };
 
+const ALLOWED_ARCHIVE_COLLECTIONS = new Set([
+  '78rpm',
+  'oldtimeradio',
+  'nasaaudiocollection',
+  'netlabels',
+  'opensource_audio',
+  'librivoxaudio',
+  'audio_music',
+  'etree',
+]);
+
 function inferCategory(text: string, fallback: Exclude<SampleCategory, 'all'> = 'textures'): Exclude<SampleCategory, 'all'> {
   const lower = text.toLowerCase();
   for (const [cat, words] of Object.entries(CATEGORY_KEYWORDS) as [Exclude<SampleCategory, 'all'>, string[]][]) {
@@ -46,17 +57,29 @@ async function fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs =
   }
 }
 
+function parseArchiveLength(lengthVal?: string): number | null {
+  if (!lengthVal) return null;
+  if (lengthVal.includes(':')) {
+    const parts = lengthVal.split(':').map((p) => parseFloat(p));
+    if (parts.some((n) => Number.isNaN(n))) return null;
+    if (parts.length === 2) return Math.round(parts[0] * 60 + parts[1]);
+    if (parts.length === 3) return Math.round(parts[0] * 3600 + parts[1] * 60 + parts[2]);
+  }
+  const secs = parseFloat(lengthVal);
+  return Number.isNaN(secs) ? null : Math.round(secs);
+}
+
 async function fetchWikimediaSamples(
   query: string,
   category: SampleCategory,
   page: number
 ): Promise<SampleItem[]> {
   try {
-    const offset = Math.max(0, (page - 1) * 12);
+    const offset = Math.max(0, Math.min(9500, (page - 1) * 14));
     const searchTerm = `${query} filetype:audio`;
     const apiUrl = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
       searchTerm
-    )}&gsrnamespace=6&gsrlimit=12&gsroffset=${offset}&prop=imageinfo&iiprop=url|mime|size|extmetadata&format=json&origin=*`;
+    )}&gsrnamespace=6&gsrlimit=16&gsroffset=${offset}&prop=imageinfo&iiprop=url|mime|size|extmetadata&format=json&origin=*`;
 
     const res = await fetchWithTimeout(apiUrl, {
       headers: { 'User-Agent': 'QuantumSampler/1.0 (WebAudio Research)' },
@@ -80,6 +103,7 @@ async function fetchWikimediaSamples(
       const artist = info.extmetadata?.Artist?.value?.replace(/<[^>]+>/g, '').trim() || 'Wikimedia Contributor';
       const license = info.extmetadata?.LicenseShortName?.value || 'CC / Public Domain';
       const inferred = category !== 'all' ? category : inferCategory(`${rawTitle} ${desc}`, 'field');
+      const estDuration = Math.max(1, Math.min(600, Math.round((info.size || 160000) / 14000)));
 
       items.push({
         id: `wm-${p.pageid}`,
@@ -87,7 +111,7 @@ async function fetchWikimediaSamples(
         creator: artist.slice(0, 40),
         category: inferred,
         source: 'wikimedia',
-        duration: Math.max(2, Math.min(180, Math.round((info.size || 200000) / 16000))),
+        duration: estDuration,
         audioUrl: proxyUrl(url),
         pageUrl: info.descriptionurl,
         license,
@@ -104,12 +128,15 @@ async function fetchWikimediaSamples(
 async function fetchOpenverseSamples(
   query: string,
   category: SampleCategory,
-  page: number
+  page: number,
+  maxDuration: number
 ): Promise<SampleItem[]> {
   try {
+    const safePage = Math.max(1, Math.min(50, page));
+    const lengthParam = maxDuration > 0 && maxDuration <= 30 ? '&length=shortest' : maxDuration > 0 && maxDuration <= 120 ? '&length=short' : '';
     const apiUrl = `https://api.openverse.org/v1/audio/?q=${encodeURIComponent(
       query
-    )}&page=${page}&page_size=12`;
+    )}&page=${safePage}&page_size=16${lengthParam}`;
     const res = await fetchWithTimeout(apiUrl, {
       headers: {
         'User-Agent': 'QuantumSampler/1.0',
@@ -136,7 +163,7 @@ async function fetchOpenverseSamples(
         creator: (r.creator || r.source || 'Openverse').slice(0, 40),
         category: inferred,
         source: 'openverse',
-        duration: r.duration ? Math.round(r.duration / 1000) : 15,
+        duration: r.duration ? Math.max(1, Math.round(r.duration / 1000)) : 12,
         audioUrl: proxyUrl(r.url),
         pageUrl: r.foreign_landing_url,
         license: r.license ? `CC ${String(r.license).toUpperCase()}` : 'Creative Commons',
@@ -153,13 +180,21 @@ async function fetchOpenverseSamples(
 async function fetchInternetArchiveSamples(
   query: string,
   category: SampleCategory,
-  page: number
+  page: number,
+  minDuration: number,
+  maxDuration: number,
+  collection?: string
 ): Promise<SampleItem[]> {
   try {
-    const q = `(${query}) AND mediatype:audio AND format:(VBR MP3 OR Ogg Vorbis OR WAVE)`;
+    const safePage = Math.max(1, Math.min(500, page));
+    const colClause =
+      collection && ALLOWED_ARCHIVE_COLLECTIONS.has(collection)
+        ? ` AND collection:${collection}`
+        : '';
+    const q = `(${query})${colClause} AND mediatype:audio AND format:(VBR MP3 OR Ogg Vorbis OR WAVE)`;
     const searchUrl = `https://archive.org/advancedsearch.php?q=${encodeURIComponent(
       q
-    )}&fl[]=identifier,title,creator,subject,licenseurl&rows=8&page=${page}&output=json`;
+    )}&fl[]=identifier,title,creator,subject,collection&rows=10&page=${safePage}&output=json`;
 
     const res = await fetchWithTimeout(searchUrl);
     if (!res.ok) return [];
@@ -167,26 +202,41 @@ async function fetchInternetArchiveSamples(
     const docs = data?.response?.docs || [];
 
     const resolved = await Promise.all(
-      docs.slice(0, 6).map(async (doc: { identifier: string; title?: string; creator?: string | string[]; subject?: string | string[] }) => {
+      docs.slice(0, 8).map(async (doc: { identifier: string; title?: string; creator?: string | string[]; subject?: string | string[] }) => {
         try {
-          const metaRes = await fetchWithTimeout(`https://archive.org/metadata/${encodeURIComponent(doc.identifier)}/files`, {}, 4000);
+          const metaRes = await fetchWithTimeout(
+            `https://archive.org/metadata/${encodeURIComponent(doc.identifier)}/files`,
+            {},
+            4200
+          );
           if (!metaRes.ok) return null;
           const meta = await metaRes.json();
           const files: Array<{ name: string; format?: string; length?: string }> = meta?.result || [];
-          const audioFile =
-            files.find((f) => /\.(mp3|ogg|wav)$/i.test(f.name) && !f.name.includes('_64kb')) ||
-            files.find((f) => /\.(mp3|ogg|wav)$/i.test(f.name));
-          if (!audioFile) return null;
+          const audioFiles = files.filter((f) => /\.(mp3|ogg|wav)$/i.test(f.name) && !f.name.includes('_64kb'));
+          if (audioFiles.length === 0) return null;
+
+          // Prefer an audio track whose length fits inside the user's [minDuration, maxDuration] window
+          const matchingTrack = audioFiles.find((f) => {
+            const dur = parseArchiveLength(f.length);
+            if (dur === null) return false;
+            if (dur < minDuration) return false;
+            if (maxDuration > 0 && dur > maxDuration) return false;
+            return true;
+          });
+
+          const chosen = matchingTrack || audioFiles[0];
+          const duration = parseArchiveLength(chosen.length) ?? 18;
+          if (duration < minDuration) return null;
+          if (maxDuration > 0 && duration > maxDuration) return null;
 
           const title = (doc.title || doc.identifier).slice(0, 72);
           const creator = Array.isArray(doc.creator) ? doc.creator[0] : doc.creator || 'Internet Archive';
           const subjects = Array.isArray(doc.subject) ? doc.subject.join(' ') : doc.subject || '';
           const inferred = category !== 'all' ? category : inferCategory(`${title} ${subjects}`, 'textures');
-          const duration = audioFile.length ? Math.round(parseFloat(audioFile.length)) || 20 : 20;
-          const rawUrl = `https://archive.org/download/${encodeURIComponent(doc.identifier)}/${encodeURIComponent(audioFile.name)}`;
+          const rawUrl = `https://archive.org/download/${encodeURIComponent(doc.identifier)}/${encodeURIComponent(chosen.name)}`;
 
           return {
-            id: `ia-${doc.identifier}`,
+            id: `ia-${doc.identifier}-${chosen.name.slice(0, 12)}`,
             title,
             creator: String(creator).slice(0, 40),
             category: inferred,
@@ -194,8 +244,8 @@ async function fetchInternetArchiveSamples(
             duration,
             audioUrl: proxyUrl(rawUrl),
             pageUrl: `https://archive.org/details/${doc.identifier}`,
-            license: 'Internet Archive / CC',
-            tags: [inferred, 'archive.org'],
+            license: collection ? `Archive · ${collection}` : 'Internet Archive / CC',
+            tags: [inferred, collection || 'archive.org'],
             isProxied: true,
           } satisfies SampleItem;
         } catch {
@@ -210,17 +260,81 @@ async function fetchInternetArchiveSamples(
   }
 }
 
+async function fetchLibraryOfCongressSamples(
+  query: string,
+  category: SampleCategory,
+  page: number
+): Promise<SampleItem[]> {
+  try {
+    const safePage = Math.max(1, Math.min(40, page));
+    const url = `https://www.loc.gov/audio/?q=${encodeURIComponent(query)}&fo=json&sp=${safePage}&c=12`;
+    const res = await fetchWithTimeout(url, {
+      headers: {
+        'User-Agent': 'QuantumSampler/1.0 (WebAudio Research)',
+        Accept: 'application/json',
+      },
+    });
+    if (!res.ok) return [];
+    const data = await res.json();
+    const results = Array.isArray(data?.results) ? data.results : [];
+
+    const items: SampleItem[] = [];
+    for (const r of results) {
+      const resources = Array.isArray(r.resources) ? r.resources : [];
+      let audioLink: string | null = null;
+      for (const resObj of resources) {
+        if (typeof resObj?.audio === 'string' && /\.(mp3|wav|ogg)/i.test(resObj.audio)) {
+          audioLink = resObj.audio;
+          break;
+        }
+        if (typeof resObj?.url === 'string' && /\.(mp3|wav|ogg)/i.test(resObj.url)) {
+          audioLink = resObj.url;
+          break;
+        }
+      }
+      if (!audioLink) continue;
+
+      const title = String(r.title || 'Library of Congress Audio').slice(0, 72);
+      const creator = Array.isArray(r.contributor) ? r.contributor[0] : r.contributor || 'Library of Congress';
+      const subjects = Array.isArray(r.subject) ? r.subject.join(' ') : '';
+      const inferred = category !== 'all' ? category : inferCategory(`${title} ${subjects}`, 'instruments');
+
+      items.push({
+        id: `loc-${r.id || Math.random().toString(36).slice(2, 9)}`,
+        title,
+        creator: String(creator).slice(0, 40),
+        category: inferred,
+        source: 'loc',
+        duration: 24,
+        audioUrl: proxyUrl(audioLink),
+        pageUrl: typeof r.url === 'string' ? r.url : undefined,
+        license: 'Library of Congress / Public Domain',
+        tags: [inferred, 'loc.gov'],
+        isProxied: true,
+      });
+    }
+    return items;
+  } catch {
+    return [];
+  }
+}
+
 async function fetchFreesoundSamples(
   query: string,
   category: SampleCategory,
   page: number,
-  apiKey: string
+  apiKey: string,
+  minDuration: number,
+  maxDuration: number
 ): Promise<SampleItem[]> {
   if (!apiKey) return [];
   try {
+    const safePage = Math.max(1, Math.min(500, page));
+    const maxClause = maxDuration > 0 ? String(maxDuration) : '*';
+    const filter = `duration:[${Math.max(0.1, minDuration)} TO ${maxClause}]`;
     const url = `https://freesound.org/apiv2/search/text/?query=${encodeURIComponent(
       query
-    )}&page=${page}&page_size=12&fields=id,name,username,duration,previews,license,tags,url&token=${encodeURIComponent(
+    )}&filter=${encodeURIComponent(filter)}&page=${safePage}&page_size=16&fields=id,name,username,duration,previews,license,tags,url&token=${encodeURIComponent(
       apiKey
     )}`;
     const res = await fetchWithTimeout(url);
@@ -249,7 +363,7 @@ async function fetchFreesoundSamples(
           creator: (r.username || 'Freesound').slice(0, 40),
           category: inferred,
           source: 'freesound',
-          duration: Math.round(r.duration || 5),
+          duration: Math.max(1, Math.round(r.duration || 5)),
           audioUrl: proxyUrl(preview),
           pageUrl: r.url,
           license: r.license?.includes('zero') ? 'CC0' : 'Creative Commons',
@@ -263,7 +377,6 @@ async function fetchFreesoundSamples(
   }
 }
 
-// Curated reliable Wikimedia Commons & built-in fallback samples so the browser is always populated
 const CURATED_ARCHIVE_SAMPLES: SampleItem[] = [
   {
     id: 'wm-curated-1',
@@ -405,6 +518,10 @@ export async function GET(req: NextRequest) {
   const source = (searchParams.get('source') || 'all') as SampleSource;
   const sortBy = (searchParams.get('sortBy') || 'type') as SampleSortKey;
   const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
+  const minDuration = Math.max(0, parseFloat(searchParams.get('minDuration') ?? '1') || 0);
+  const rawMax = searchParams.get('maxDuration');
+  const maxDuration = rawMax === null ? 30 : Math.max(0, parseFloat(rawMax) || 0);
+  const collection = (searchParams.get('collection') || '').trim();
   const freesoundKey = req.headers.get('x-freesound-key') || searchParams.get('freesoundKey') || '';
 
   const effectiveQuery = q || CATEGORY_SEARCH_QUERY[category] || 'sound';
@@ -414,19 +531,22 @@ export async function GET(req: NextRequest) {
     tasks.push(fetchWikimediaSamples(effectiveQuery, category, page));
   }
   if (source === 'all' || source === 'openverse') {
-    tasks.push(fetchOpenverseSamples(effectiveQuery, category, page));
+    tasks.push(fetchOpenverseSamples(effectiveQuery, category, page, maxDuration));
   }
   if (source === 'all' || source === 'internet-archive') {
-    tasks.push(fetchInternetArchiveSamples(effectiveQuery, category, page));
+    tasks.push(fetchInternetArchiveSamples(effectiveQuery, category, page, minDuration, maxDuration, collection));
+  }
+  if (source === 'all' || source === 'loc') {
+    tasks.push(fetchLibraryOfCongressSamples(effectiveQuery, category, page));
   }
   if ((source === 'all' || source === 'freesound') && freesoundKey) {
-    tasks.push(fetchFreesoundSamples(effectiveQuery, category, page, freesoundKey));
+    tasks.push(fetchFreesoundSamples(effectiveQuery, category, page, freesoundKey, minDuration, maxDuration));
   }
 
   const fetchedGroups = await Promise.all(tasks);
   let combined: SampleItem[] = fetchedGroups.flat();
 
-  // Always include matching built-in & curated items when on page 1 or if remote APIs returned few results
+  // Include matching curated / built-in items on page 1 or when remote results are sparse
   if (page === 1 || combined.length < 4) {
     const filteredCurated = CURATED_ARCHIVE_SAMPLES.filter((item) => {
       if (source !== 'all' && item.source !== source) return false;
@@ -442,10 +562,15 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  // Filter strictly by category if requested
+  // Enforce category and sample length filter (default 1–30s; maxDuration === 0 means any length)
   if (category !== 'all') {
     combined = combined.filter((item) => item.category === category);
   }
+  combined = combined.filter((item) => {
+    if (item.duration < minDuration) return false;
+    if (maxDuration > 0 && item.duration > maxDuration) return false;
+    return true;
+  });
 
   const sorted = sortSamples(combined, sortBy);
 
@@ -456,6 +581,9 @@ export async function GET(req: NextRequest) {
     category,
     source,
     sortBy,
+    minDuration,
+    maxDuration,
+    collection: collection || undefined,
     freesoundEnabled: Boolean(freesoundKey),
   });
 }

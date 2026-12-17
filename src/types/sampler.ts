@@ -13,6 +13,7 @@ export type SampleSource =
   | 'internet-archive'
   | 'wikimedia'
   | 'openverse'
+  | 'loc'
   | 'freesound'
   | 'local'
   | 'builtin';
@@ -122,6 +123,7 @@ export interface QuantumOracleResult {
   points: QuantumPoint[];
   selectedCategory: Exclude<SampleCategory, 'all'>;
   selectedSource: Exclude<SampleSource, 'all' | 'local' | 'builtin'>;
+  archiveCollection?: string;
   pageOffset: number;
   itemIndex: number;
   timestamp: string;

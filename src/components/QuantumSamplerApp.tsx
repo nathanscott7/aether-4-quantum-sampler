@@ -179,9 +179,11 @@ export function QuantumSamplerApp() {
   // Sub-deck tab
   const [activeTab, setActiveTab] = useState<'sequencer' | 'microtonal' | 'vi49'>('sequencer');
 
-  // Quantum Oracle modal & Freesound key
+  // Quantum Oracle modal, Freesound key & Sample Length filter (default 1-30s)
   const [oracleOpen, setOracleOpen] = useState(false);
   const [freesoundKey, setFreesoundKey] = useState('');
+  const [minDuration, setMinDuration] = useState(1);
+  const [maxDuration, setMaxDuration] = useState(30);
 
   // Live grain telemetry for active waveform canvas
   const [grainTelemetry, setGrainTelemetry] = useState<GrainVisual[][]>([[], [], [], []]);
@@ -681,6 +683,12 @@ export function QuantumSamplerApp() {
           loadingChannelId={loadingChannelId}
           freesoundKey={freesoundKey}
           onFreesoundKeyChange={setFreesoundKey}
+          minDuration={minDuration}
+          maxDuration={maxDuration}
+          onDurationChange={(minSec, maxSec) => {
+            setMinDuration(minSec);
+            setMaxDuration(maxSec);
+          }}
           onPreview={handlePreviewSample}
           onLoadSample={handleLoadSample}
           onUploadLocalFile={handleUploadLocalFile}
@@ -1241,6 +1249,8 @@ export function QuantumSamplerApp() {
         isOpen={oracleOpen}
         activeChannelId={activeChannelId}
         freesoundKey={freesoundKey}
+        minDuration={minDuration}
+        maxDuration={maxDuration}
         onClose={() => setOracleOpen(false)}
         onLoadSample={handleLoadSample}
       />

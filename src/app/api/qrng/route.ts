@@ -16,6 +16,18 @@ const SOURCES: Exclude<SampleSource, 'all' | 'local' | 'builtin'>[] = [
   'internet-archive',
   'wikimedia',
   'openverse',
+  'loc',
+];
+
+const ARCHIVE_COLLECTIONS = [
+  '78rpm',
+  'oldtimeradio',
+  'nasaaudiocollection',
+  'netlabels',
+  'opensource_audio',
+  'librivoxaudio',
+  'audio_music',
+  'etree',
 ];
 
 async function fetchQuantumBytes(count: number): Promise<{ bytes: Uint8Array; source: string }> {
@@ -215,15 +227,30 @@ async function handleQuantumRequest(
   const { bytes, source } = await fetchQuantumBytes(800);
   const field = computeRandonauticaField(bytes, anomalyType);
 
-  // Map the collapsed anomaly coordinates (x, y) into the sample space
+  // Map the collapsed anomaly coordinates (x, y) into the deep sample archive space
   const availableSources = includeFreesound ? [...SOURCES, 'freesound' as const] : SOURCES;
   const catIdx = Math.min(CATEGORIES.length - 1, Math.floor(field.center.x * CATEGORIES.length));
   const srcIdx = Math.min(availableSources.length - 1, Math.floor(field.center.y * availableSources.length));
+  const selectedSource = availableSources[srcIdx];
 
+  const tailByte0 = bytes[bytes.length - 3] ?? 0;
   const tailByte1 = bytes[bytes.length - 2] ?? 0;
   const tailByte2 = bytes[bytes.length - 1] ?? 0;
-  const pageOffset = (tailByte1 % 5) + 1;
-  const itemIndex = tailByte2 % 10;
+
+  const maxDepthBySource: Record<typeof selectedSource, number> = {
+    'internet-archive': 180,
+    wikimedia: 120,
+    openverse: 35,
+    loc: 25,
+    freesound: 250,
+  };
+  const maxDepth = maxDepthBySource[selectedSource] || 30;
+  const pageOffset = (((tailByte0 << 8) | tailByte1) % maxDepth) + 1;
+  const itemIndex = tailByte2 % 14;
+  const archiveCollection =
+    selectedSource === 'internet-archive'
+      ? ARCHIVE_COLLECTIONS[tailByte0 % ARCHIVE_COLLECTIONS.length]
+      : undefined;
 
   const entropyHex = Buffer.from(bytes.subarray(0, 16)).toString('hex').toUpperCase();
 
@@ -239,7 +266,8 @@ async function handleQuantumRequest(
     center: field.center,
     points: field.points,
     selectedCategory: CATEGORIES[catIdx],
-    selectedSource: availableSources[srcIdx],
+    selectedSource,
+    archiveCollection,
     pageOffset,
     itemIndex,
     timestamp: new Date().toISOString(),

@@ -8,6 +8,8 @@ interface QuantumOracleModalProps {
   isOpen: boolean;
   activeChannelId: number;
   freesoundKey: string;
+  minDuration: number;
+  maxDuration: number;
   onClose: () => void;
   onLoadSample: (channelId: number, sample: SampleItem) => Promise<void>;
 }
@@ -23,6 +25,8 @@ export function QuantumOracleModal({
   isOpen,
   activeChannelId,
   freesoundKey,
+  minDuration,
+  maxDuration,
   onClose,
   onLoadSample,
 }: QuantumOracleModalProps) {
@@ -122,11 +126,12 @@ export function QuantumOracleModal({
       if (!qRes.ok) throw new Error('Quantum RNG endpoint failed');
       const oracle: QuantumOracleResult = await qRes.json();
       setResult(oracle);
+      const colLabel = oracle.archiveCollection ? `/${oracle.archiveCollection}` : '';
       setStatusMsg(
-        `Collapsed ${oracle.resolvedType.toUpperCase()} (Power ${oracle.power}) -> ${oracle.selectedCategory.toUpperCase()} / ${oracle.selectedSource}`
+        `Collapsed ${oracle.resolvedType.toUpperCase()} (Power ${oracle.power}) -> ${oracle.selectedCategory.toUpperCase()} / ${oracle.selectedSource}${colLabel} (p.${oracle.pageOffset})`
       );
 
-      // Query sample archives using the quantum-collapsed coordinates
+      // Query sample archives using the quantum-collapsed deep coordinates + active length filter
       const headers: Record<string, string> = {};
       if (freesoundKey.trim()) headers['x-freesound-key'] = freesoundKey.trim();
 
@@ -134,18 +139,40 @@ export function QuantumOracleModal({
         type: oracle.selectedCategory,
         source: oracle.selectedSource,
         page: String(oracle.pageOffset),
+        minDuration: String(minDuration),
+        maxDuration: String(maxDuration),
         sortBy: 'type',
       });
+      if (oracle.archiveCollection) {
+        params.set('collection', oracle.archiveCollection);
+      }
+
       let sRes = await fetch(`/api/samples?${params.toString()}`, { headers });
       let sData = sRes.ok ? await sRes.json() : { samples: [] };
       let pool: SampleItem[] = Array.isArray(sData.samples) ? sData.samples : [];
 
-      // Broaden to all sources in that category if the exact page was sparse
+      // Fallback 1: same source & category on page 1 if deep page had no clips in duration window
+      if (pool.length === 0) {
+        const retryParams = new URLSearchParams({
+          type: oracle.selectedCategory,
+          source: oracle.selectedSource,
+          page: '1',
+          minDuration: String(minDuration),
+          maxDuration: String(maxDuration),
+        });
+        sRes = await fetch(`/api/samples?${retryParams.toString()}`, { headers });
+        sData = sRes.ok ? await sRes.json() : { samples: [] };
+        pool = Array.isArray(sData.samples) ? sData.samples : [];
+      }
+
+      // Fallback 2: broaden across all sources in that category
       if (pool.length === 0) {
         const fallbackParams = new URLSearchParams({
           type: oracle.selectedCategory,
           source: 'all',
           page: '1',
+          minDuration: String(minDuration),
+          maxDuration: String(maxDuration),
         });
         sRes = await fetch(`/api/samples?${fallbackParams.toString()}`, { headers });
         sData = sRes.ok ? await sRes.json() : { samples: [] };
@@ -341,7 +368,12 @@ export function QuantumOracleModal({
                   <span style={{ color: '#fff' }}>{result.power}</span>
                 </div>
                 <div>
-                  COORD: ({result.center.x.toFixed(3)}, {result.center.y.toFixed(3)})
+                  COORD: ({result.center.x.toFixed(3)}, {result.center.y.toFixed(3)}) · PAGE {result.pageOffset}
+                </div>
+                <div>
+                  TARGET: {result.selectedSource}
+                  {result.archiveCollection ? `/${result.archiveCollection}` : ''} · LEN{' '}
+                  {maxDuration === 0 ? `${minDuration}s+` : `${minDuration}–${maxDuration}s`}
                 </div>
                 <div style={{ fontSize: 9, color: 'var(--text-muted)', wordBreak: 'break-all' }}>
                   ENTROPY: {result.entropyHex}

@@ -12,6 +12,8 @@ const ALLOWED_HOST_PATTERNS = [
   /\.jamendo\.com$/i,
   /^mp3d\.jamendo\.com$/i,
   /^prod-1\.storage\.jamendo\.com$/i,
+  /^loc\.gov$/i,
+  /\.loc\.gov$/i,
 ];
 
 function isAllowedHost(hostname: string): boolean {

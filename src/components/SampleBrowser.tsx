@@ -9,6 +9,9 @@ interface SampleBrowserProps {
   loadingChannelId: number | null;
   freesoundKey: string;
   onFreesoundKeyChange: (key: string) => void;
+  minDuration: number;
+  maxDuration: number;
+  onDurationChange: (minSec: number, maxSec: number) => void;
   onPreview: (sample: SampleItem) => void;
   onLoadSample: (channelId: number, sample: SampleItem) => void;
   onUploadLocalFile: (channelId: number, file: File) => void;
@@ -31,8 +34,16 @@ const SOURCES: { id: SampleSource; label: string }[] = [
   { id: 'internet-archive', label: 'Internet Archive' },
   { id: 'wikimedia', label: 'Wikimedia' },
   { id: 'openverse', label: 'Openverse' },
+  { id: 'loc', label: 'Library of Congress' },
   { id: 'freesound', label: 'Freesound' },
   { id: 'builtin', label: 'Built-in' },
+];
+
+const LENGTH_PRESETS = [
+  { label: '1–10s', min: 1, max: 10 },
+  { label: '1–30s', min: 1, max: 30 },
+  { label: '1–120s', min: 1, max: 120 },
+  { label: 'Any', min: 0, max: 0 },
 ];
 
 export function SampleBrowser({
@@ -40,6 +51,9 @@ export function SampleBrowser({
   loadingChannelId,
   freesoundKey,
   onFreesoundKeyChange,
+  minDuration,
+  maxDuration,
+  onDurationChange,
   onPreview,
   onLoadSample,
   onUploadLocalFile,
@@ -63,6 +77,8 @@ export function SampleBrowser({
         source,
         sortBy,
         page: String(nextPage),
+        minDuration: String(minDuration),
+        maxDuration: String(maxDuration),
       });
       const headers: Record<string, string> = {};
       if (freesoundKey.trim()) {
@@ -83,7 +99,7 @@ export function SampleBrowser({
   useEffect(() => {
     fetchSamples(page);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [category, source, sortBy, page]);
+  }, [category, source, sortBy, page, minDuration, maxDuration]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -196,6 +212,63 @@ export function SampleBrowser({
                 {c.label}
               </button>
             ))}
+          </div>
+        </div>
+
+        {/* Length Filter (default 1–30s) */}
+        <div>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+            <span style={{ fontSize: 9, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
+              Length (sec)
+            </span>
+            <span className="mono" style={{ fontSize: 9, color: 'var(--accent-amber)' }}>
+              {maxDuration === 0 ? `${minDuration}s+` : `${minDuration}–${maxDuration}s`}
+            </span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+            {LENGTH_PRESETS.map((preset) => {
+              const active = minDuration === preset.min && maxDuration === preset.max;
+              return (
+                <button
+                  key={preset.label}
+                  type="button"
+                  className={`pill-btn ${active ? 'active' : ''}`}
+                  onClick={() => {
+                    onDurationChange(preset.min, preset.max);
+                    setPage(1);
+                  }}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+            <input
+              type="number"
+              className="hw-input sm mono"
+              style={{ width: 46, height: 22, padding: '0 4px', fontSize: 10 }}
+              min={0}
+              max={600}
+              value={minDuration}
+              onChange={(e) => {
+                onDurationChange(Math.max(0, Number(e.target.value) || 0), maxDuration);
+                setPage(1);
+              }}
+              title="Minimum length (seconds)"
+            />
+            <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>–</span>
+            <input
+              type="number"
+              className="hw-input sm mono"
+              style={{ width: 50, height: 22, padding: '0 4px', fontSize: 10 }}
+              min={0}
+              max={3600}
+              value={maxDuration}
+              onChange={(e) => {
+                onDurationChange(minDuration, Math.max(0, Number(e.target.value) || 0));
+                setPage(1);
+              }}
+              title="Maximum length in seconds (0 = Any)"
+            />
           </div>
         </div>
 
