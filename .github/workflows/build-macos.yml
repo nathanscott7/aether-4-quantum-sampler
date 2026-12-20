@@ -1,0 +1,33 @@
+name: Build Native macOS App
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'macos/**'
+      - '.github/workflows/build-macos.yml'
+  workflow_dispatch:
+
+jobs:
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify Swift toolchain
+        run: swift --version
+
+      - name: Build and package Aether4.app & DMG
+        run: |
+          chmod +x macos/scripts/build_app.sh
+          ./macos/scripts/build_app.sh
+
+      - name: Upload macOS DMG & ZIP Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Aether4-macOS
+          path: |
+            macos/dist/Aether4-macOS.dmg
+            macos/dist/Aether4-macOS.zip
+          retention-days: 90
