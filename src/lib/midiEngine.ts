@@ -244,15 +244,15 @@ export class AlesisMidiManager {
       return;
     }
 
-    // Note On (Pads 36-51 OR 49-key microtonal keyboard)
+    // Note On (Pads on MIDI Ch 10 vs 49-key microtonal keyboard on Ch 1-9 / 11-16)
     if (command === 0x90 && data2 > 0) {
-      // On Alesis VI49, pads default to MIDI channel 10 (or notes 36-51 on pad bank)
+      // On Alesis VI49, pads send on MIDI channel 10 while the 49-key keyboard sends on channel 1.
       const padMapping =
-        (channel === 10 || (data1 >= 36 && data1 <= 51))
+        channel === 10
           ? this.mappings.find((m) => m.type === 'note' && m.number === data1)
           : undefined;
 
-      if (padMapping && (channel === 10 || data1 <= 51)) {
+      if (padMapping) {
         this.onAction?.(padMapping.target, data2 / 127, data1, data2);
         this.onLog?.({
           timestamp: Date.now(),

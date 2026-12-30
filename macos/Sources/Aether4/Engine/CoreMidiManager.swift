@@ -189,7 +189,8 @@ public final class CoreMidiManager {
                     self.onLog?(MidiLogEntry(timestamp: Date(), summary: "[CC] CH\(ch) CC\(data1)=\(data2)"))
                 }
             } else if cmd == 0x90 && data2 > 0 { // Note On
-                if (ch == 10 || (data1 >= 36 && data1 <= 51)),
+                // On Alesis VI49, pads send on MIDI channel 10 (notes 36-51), while the 49-key keyboard sends on channel 1.
+                if ch == 10,
                    let pad = self.mappings.first(where: { !$0.isCC && $0.number == data1 }) {
                     self.onAction?(pad.target, Double(data2) / 127.0)
                     self.onLog?(MidiLogEntry(timestamp: Date(), summary: "[PAD] CH\(ch) N\(data1) v\(data2) -> \(pad.label)"))
